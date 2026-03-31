@@ -1,0 +1,46 @@
+# TradingView Strategy Auto-Builder Configuration
+
+strategy:
+  # Default asset to build strategies for
+  asset: "BTCUSDT"
+  # Timeframe: 1m, 5m, 15m, 1h, 4h, 1D, 1W
+  timeframe: "1h"
+  # Strategy style: trend_following, mean_reversion, breakout, scalping, swing
+  style: "trend_following"
+  # Risk per trade as percentage of equity
+  risk_percent: 2.0
+  # Max concurrent positions
+  max_positions: 1
+
+backtest:
+  # Initial capital for backtesting
+  initial_capital: 10000
+  # Commission per trade (percentage)
+  commission: 0.1
+  # Slippage in ticks
+  slippage: 2
+  # Minimum number of trades for a valid backtest
+  min_trades: 30
+  # Date range (leave empty for all available data)
+  start_date: ""
+  end_date: ""
+
+optimization:
+  # Number of improvement iterations
+  max_iterations: 5
+  # Target metrics and their minimum acceptable values
+  targets:
+    win_rate: 0.55
+    profit_factor: 1.5
+    sharpe_ratio: 1.0
+    max_drawdown: 0.20
+  # Focus areas for improvement: entries, exits, filters, risk_management, all
+  focus: "all"
+
+claude:
+  # Model to use for strategy generation
+  model: "claude-sonnet-4-6"
+  # Max tokens for generation
+  max_tokens: 4096
+  # Temperature (lower = more deterministic)
+  temperature: 0.7
