@@ -3,7 +3,15 @@
 strategy:
   # Default asset to build strategies for
   asset: "BTCUSDT"
-  # Timeframe: 1m, 5m, 15m, 1h, 4h, 1D, 1W
+  # Multiple timeframes to generate and optimize strategies for
+  # Each timeframe gets its own tailored strategy with appropriate parameters
+  timeframes:
+    - "1m"
+    - "5m"
+    - "15m"
+    - "1h"
+    - "1D"
+  # Default timeframe (used when running single-timeframe mode)
   timeframe: "1h"
   # Strategy style: trend_following, mean_reversion, breakout, scalping, swing
   style: "trend_following"
@@ -26,21 +34,93 @@ backtest:
   end_date: ""
 
 optimization:
-  # Number of improvement iterations
-  max_iterations: 5
+  # Number of improvement iterations per timeframe
+  max_iterations: 10
   # Target metrics and their minimum acceptable values
   targets:
-    win_rate: 0.55
+    win_rate: 0.60
     profit_factor: 1.5
     sharpe_ratio: 1.0
     max_drawdown: 0.20
   # Focus areas for improvement: entries, exits, filters, risk_management, all
   focus: "all"
+  # Multi-timeframe mode: run optimization across all configured timeframes
+  multi_timeframe: true
+  # Strategy must pass on ALL timeframes to be considered successful
+  require_all_timeframes: false
+
+# Timeframe-specific overrides
+# Each timeframe can have custom parameters that override the defaults above
+timeframe_profiles:
+  "1m":
+    style: "scalping"
+    risk_percent: 1.0
+    max_positions: 1
+    slippage: 3
+    min_trades: 100
+    targets:
+      win_rate: 0.60
+      profit_factor: 1.5
+      sharpe_ratio: 1.0
+      max_drawdown: 0.15
+    notes: "Ultra-short scalping. Tight stops, high frequency, VWAP + momentum."
+
+  "5m":
+    style: "scalping"
+    risk_percent: 1.5
+    max_positions: 1
+    slippage: 2
+    min_trades: 80
+    targets:
+      win_rate: 0.60
+      profit_factor: 1.5
+      sharpe_ratio: 1.0
+      max_drawdown: 0.18
+    notes: "Short-term momentum scalping with trend confirmation."
+
+  "15m":
+    style: "breakout"
+    risk_percent: 2.0
+    max_positions: 1
+    slippage: 2
+    min_trades: 50
+    targets:
+      win_rate: 0.60
+      profit_factor: 1.5
+      sharpe_ratio: 1.0
+      max_drawdown: 0.20
+    notes: "Intraday breakouts with volume confirmation and trend filter."
+
+  "1h":
+    style: "trend_following"
+    risk_percent: 2.0
+    max_positions: 1
+    slippage: 2
+    min_trades: 30
+    targets:
+      win_rate: 0.60
+      profit_factor: 1.5
+      sharpe_ratio: 1.0
+      max_drawdown: 0.20
+    notes: "Medium-term trend following with MACD and multi-EMA confirmation."
+
+  "1D":
+    style: "swing"
+    risk_percent: 3.0
+    max_positions: 2
+    slippage: 1
+    min_trades: 20
+    targets:
+      win_rate: 0.60
+      profit_factor: 1.5
+      sharpe_ratio: 1.0
+      max_drawdown: 0.20
+    notes: "Daily swing trading with wider stops and trailing exits."
 
 claude:
   # Model to use for strategy generation
   model: "claude-sonnet-4-6"
   # Max tokens for generation
-  max_tokens: 4096
+  max_tokens: 8096
   # Temperature (lower = more deterministic)
   temperature: 0.7

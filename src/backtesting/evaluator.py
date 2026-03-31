@@ -5,6 +5,7 @@ Since TradingView backtesting runs inside the browser, this module provides:
 1. A parser for exported TradingView backtest results
 2. A simulated backtest engine for quick local evaluation
 3. Performance metrics calculation
+4. Multi-timeframe aggregated scoring
 """
 
 import json
@@ -20,6 +21,7 @@ import pandas as pd
 @dataclass
 class BacktestResults:
     """Container for backtest performance metrics."""
+    timeframe: str = ""
     total_trades: int = 0
     winning_trades: int = 0
     losing_trades: int = 0
@@ -63,6 +65,84 @@ class BacktestResults:
             failures.append(f"Max drawdown {self.max_drawdown_pct:.1%} > {targets['max_drawdown']:.0%}")
         return len(failures) == 0, failures
 
+    def score(self) -> float:
+        """Calculate a composite score (0-100) for ranking strategies."""
+        wr_score = min(self.win_rate / 0.70, 1.0) * 25  # 25 pts max at 70% WR
+        pf_score = min(self.profit_factor / 2.5, 1.0) * 25  # 25 pts max at PF=2.5
+        sharpe_score = min(max(self.sharpe_ratio, 0) / 2.0, 1.0) * 25  # 25 pts max at Sharpe=2
+        dd_score = max(1.0 - self.max_drawdown_pct / 0.30, 0) * 25  # 25 pts max at DD=0%
+        return wr_score + pf_score + sharpe_score + dd_score
+
+
+@dataclass
+class MultiTimeframeResults:
+    """Aggregated results across multiple timeframes."""
+    timeframe_results: dict = field(default_factory=dict)  # tf -> BacktestResults
+
+    def add_result(self, timeframe: str, result: BacktestResults):
+        result.timeframe = timeframe
+        self.timeframe_results[timeframe] = result
+
+    def get_result(self, timeframe: str) -> Optional[BacktestResults]:
+        return self.timeframe_results.get(timeframe)
+
+    def all_pass(self, config: dict) -> tuple[bool, dict[str, list[str]]]:
+        """Check if ALL timeframes meet their respective targets."""
+        failures_by_tf = {}
+        tf_profiles = config.get("timeframe_profiles", {})
+        default_targets = config.get("optimization", {}).get("targets", {})
+
+        for tf, result in self.timeframe_results.items():
+            profile = tf_profiles.get(tf, {})
+            targets = profile.get("targets", default_targets)
+            passed, failures = result.meets_targets(targets)
+            if not passed:
+                failures_by_tf[tf] = failures
+
+        return len(failures_by_tf) == 0, failures_by_tf
+
+    def best_timeframe(self) -> tuple[str, float]:
+        """Return the timeframe with the highest composite score."""
+        best_tf = ""
+        best_score = -1
+        for tf, result in self.timeframe_results.items():
+            s = result.score()
+            if s > best_score:
+                best_score = s
+                best_tf = tf
+        return best_tf, best_score
+
+    def worst_timeframe(self) -> tuple[str, float]:
+        """Return the timeframe with the lowest composite score."""
+        worst_tf = ""
+        worst_score = float("inf")
+        for tf, result in self.timeframe_results.items():
+            s = result.score()
+            if s < worst_score:
+                worst_score = s
+                worst_tf = tf
+        return worst_tf, worst_score
+
+    def average_metrics(self) -> dict:
+        """Calculate average metrics across all timeframes."""
+        if not self.timeframe_results:
+            return {}
+        metrics = {}
+        keys = ["win_rate", "profit_factor", "sharpe_ratio", "max_drawdown_pct",
+                "net_profit_pct", "total_trades"]
+        for key in keys:
+            values = [
+                getattr(r, key, 0) for r in self.timeframe_results.values()
+            ]
+            metrics[key] = sum(values) / len(values) if values else 0
+        return metrics
+
+    def to_dict(self) -> dict:
+        return {
+            tf: result.to_dict()
+            for tf, result in self.timeframe_results.items()
+        }
+
 
 class StrategyEvaluator:
     """Evaluates trading strategy performance."""
@@ -72,9 +152,9 @@ class StrategyEvaluator:
         self.backtest_cfg = config.get("backtest", {})
         self.initial_capital = self.backtest_cfg.get("initial_capital", 10000)
 
-    def parse_tradingview_results(self, results_text: str) -> BacktestResults:
+    def parse_tradingview_results(self, results_text: str, timeframe: str = "") -> BacktestResults:
         """Parse results copied from TradingView's Strategy Tester tab."""
-        results = BacktestResults()
+        results = BacktestResults(timeframe=timeframe)
 
         patterns = {
             "total_trades": r"Total.*?Trades[:\s]+(\d+)",
@@ -108,22 +188,46 @@ class StrategyEvaluator:
 
         return results
 
-    def parse_results_json(self, json_path: str) -> BacktestResults:
+    def parse_results_json(self, json_path: str, timeframe: str = "") -> BacktestResults:
         """Parse backtest results from a JSON file."""
         with open(json_path) as f:
             data = json.load(f)
 
-        results = BacktestResults()
+        results = BacktestResults(timeframe=timeframe)
         for key in vars(results):
             if key in data and key != "trade_log":
                 setattr(results, key, data[key])
 
         return results
 
+    def parse_multi_timeframe_json(self, json_path: str) -> MultiTimeframeResults:
+        """Parse multi-timeframe results from a JSON file.
+
+        Expected format:
+        {
+            "1m": { ...metrics... },
+            "5m": { ...metrics... },
+            ...
+        }
+        """
+        with open(json_path) as f:
+            data = json.load(f)
+
+        mtf = MultiTimeframeResults()
+        for tf, metrics in data.items():
+            results = BacktestResults(timeframe=tf)
+            for key in vars(results):
+                if key in metrics and key != "trade_log":
+                    setattr(results, key, metrics[key])
+            mtf.add_result(tf, results)
+
+        return mtf
+
     def simulate_from_signals(
         self,
         prices: pd.DataFrame,
         signals: pd.DataFrame,
+        timeframe: str = "",
     ) -> BacktestResults:
         """
         Run a simple backtest simulation from price data and signals.
@@ -131,9 +235,9 @@ class StrategyEvaluator:
         prices: DataFrame with columns [open, high, low, close, volume]
         signals: DataFrame with columns [signal] where 1=long, -1=short, 0=flat
         """
-        results = BacktestResults()
+        results = BacktestResults(timeframe=timeframe)
         capital = self.initial_capital
-        position = 0  # 1=long, -1=short, 0=flat
+        position = 0
         entry_price = 0.0
         trades = []
         equity_curve = [capital]
@@ -146,7 +250,6 @@ class StrategyEvaluator:
             signal = signals.iloc[i]["signal"] if i < len(signals) else 0
             current_price = prices.iloc[i]["close"]
 
-            # Close existing position if signal changes
             if position != 0 and signal != position:
                 pnl = (current_price - entry_price) * position
                 pnl_pct = pnl / entry_price
@@ -167,7 +270,6 @@ class StrategyEvaluator:
                 )
                 position = 0
 
-            # Open new position
             if signal != 0 and position == 0:
                 position = signal
                 entry_price = current_price
@@ -177,7 +279,6 @@ class StrategyEvaluator:
             drawdown = (peak_equity - capital) / peak_equity if peak_equity > 0 else 0
             max_dd = max(max_dd, drawdown)
 
-        # Calculate metrics
         results.total_trades = len(trades)
         if trades:
             winning = [t for t in trades if t["pnl"] > 0]
@@ -239,15 +340,18 @@ class StrategyEvaluator:
 
         return results
 
-    def generate_report(self, results: BacktestResults) -> str:
+    def generate_report(self, results: BacktestResults, timeframe: str = None) -> str:
         """Generate a formatted performance report."""
-        targets = self.config.get("optimization", {}).get("targets", {})
+        tf_display = timeframe or results.timeframe or "N/A"
+        targets = self._get_targets_for_timeframe(tf_display)
         passed, failures = results.meets_targets(targets)
 
         report = f"""
 {'='*60}
-  STRATEGY PERFORMANCE REPORT
+  STRATEGY PERFORMANCE REPORT  [{tf_display}]
 {'='*60}
+
+  COMPOSITE SCORE:  {results.score():.1f}/100
 
   TRADE STATISTICS
   ----------------
@@ -279,7 +383,7 @@ class StrategyEvaluator:
   Largest Winner:     ${results.largest_winning_trade:,.2f}
   Largest Loser:      ${results.largest_losing_trade:,.2f}
 
-  TARGET ASSESSMENT
+  TARGET ASSESSMENT  (targets for {tf_display})
   -----------------
   Status: {"PASSED" if passed else "NEEDS IMPROVEMENT"}
 """
@@ -289,3 +393,60 @@ class StrategyEvaluator:
 
         report += f"\n{'='*60}\n"
         return report
+
+    def generate_multi_tf_report(self, mtf_results: MultiTimeframeResults) -> str:
+        """Generate a summary report across all timeframes."""
+        all_pass, failures_by_tf = mtf_results.all_pass(self.config)
+        best_tf, best_score = mtf_results.best_timeframe()
+        worst_tf, worst_score = mtf_results.worst_timeframe()
+        avg_metrics = mtf_results.average_metrics()
+
+        report = f"""
+{'#'*60}
+  MULTI-TIMEFRAME PERFORMANCE DASHBOARD
+{'#'*60}
+
+  TIMEFRAME SCORES
+  ----------------"""
+
+        for tf in sorted(mtf_results.timeframe_results.keys(),
+                         key=lambda x: ["1m","5m","15m","1h","4h","1D","1W"].index(x)
+                         if x in ["1m","5m","15m","1h","4h","1D","1W"] else 99):
+            result = mtf_results.timeframe_results[tf]
+            score = result.score()
+            passed = tf not in failures_by_tf
+            status = "PASS" if passed else "FAIL"
+            bar = "#" * int(score / 2)
+            report += f"\n  {tf:>4s}  [{status:4s}]  {score:5.1f}/100  |{bar}"
+
+        report += f"""
+
+  AVERAGES ACROSS TIMEFRAMES
+  --------------------------
+  Win Rate:       {avg_metrics.get('win_rate', 0):.1%}
+  Profit Factor:  {avg_metrics.get('profit_factor', 0):.2f}
+  Sharpe Ratio:   {avg_metrics.get('sharpe_ratio', 0):.2f}
+  Max Drawdown:   {avg_metrics.get('max_drawdown_pct', 0):.1%}
+  Total Trades:   {avg_metrics.get('total_trades', 0):.0f} (avg per TF)
+
+  Best TF:   {best_tf} (score: {best_score:.1f})
+  Worst TF:  {worst_tf} (score: {worst_score:.1f})
+
+  Overall: {"ALL TIMEFRAMES PASSED" if all_pass else "SOME TIMEFRAMES NEED IMPROVEMENT"}
+"""
+        if failures_by_tf:
+            report += "\n  FAILURES:\n"
+            for tf, failures in failures_by_tf.items():
+                for f in failures:
+                    report += f"    [{tf}] {f}\n"
+
+        report += f"\n{'#'*60}\n"
+        return report
+
+    def _get_targets_for_timeframe(self, timeframe: str) -> dict:
+        """Get the correct targets for a specific timeframe."""
+        tf_profiles = self.config.get("timeframe_profiles", {})
+        profile = tf_profiles.get(timeframe, {})
+        if "targets" in profile:
+            return profile["targets"]
+        return self.config.get("optimization", {}).get("targets", {})

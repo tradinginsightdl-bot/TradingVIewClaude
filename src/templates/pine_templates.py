@@ -299,9 +299,109 @@ INDICATOR_LIBRARY = {
     "momentum": ["Momentum", "TSI", "Ultimate Oscillator", "Awesome Oscillator"],
 }
 
+# Timeframe-specific guidance for Claude when generating strategies
+TIMEFRAME_PROFILES = {
+    "1m": {
+        "recommended_styles": ["scalping"],
+        "indicator_guidance": (
+            "Use fast indicators: EMA(5/8/13), RSI(5-7), VWAP, volume spikes. "
+            "Avoid slow indicators like SMA(200) or weekly pivots. "
+            "ATR period should be 7-10. Tight stops (0.5-1x ATR). "
+            "Quick targets (1-1.5x ATR). Sessions filter is critical - "
+            "only trade during high-volume sessions (London/NY overlap)."
+        ),
+        "risk_guidance": (
+            "Maximum 1% risk per trade. Commission impact is high at this frequency. "
+            "Need >60% win rate to overcome spread + commission drag. "
+            "Avoid holding through news events. Use time-based exits as backstop."
+        ),
+        "entry_count_guidance": "Expect 5-20 trades per day. Minimum 100 trades for valid backtest.",
+    },
+    "5m": {
+        "recommended_styles": ["scalping", "breakout"],
+        "indicator_guidance": (
+            "Use EMA(8/21/55), RSI(7-14), VWAP, Stochastic(5,3,3). "
+            "Volume confirmation is important. ATR(10-14) for stops. "
+            "Stops at 1-1.5x ATR. Targets at 1.5-2x ATR. "
+            "Consider session-based filters for crypto/forex."
+        ),
+        "risk_guidance": (
+            "1-1.5% risk per trade. Good balance of frequency and accuracy. "
+            "Need consistent entries with tight risk management."
+        ),
+        "entry_count_guidance": "Expect 2-8 trades per day. Minimum 80 trades for valid backtest.",
+    },
+    "15m": {
+        "recommended_styles": ["breakout", "trend_following", "mean_reversion"],
+        "indicator_guidance": (
+            "Use EMA(12/26/50), MACD(12,26,9), RSI(14), Bollinger Bands(20,2). "
+            "Volume profile and VWAP are excellent confirmation tools. "
+            "ATR(14) for dynamic stops. Stops at 1.5-2x ATR. Targets at 2-2.5x ATR. "
+            "Ichimoku cloud works well on this timeframe."
+        ),
+        "risk_guidance": (
+            "2% risk per trade. Balance between intraday and swing. "
+            "Can hold positions for several hours."
+        ),
+        "entry_count_guidance": "Expect 1-4 trades per day. Minimum 50 trades for valid backtest.",
+    },
+    "1h": {
+        "recommended_styles": ["trend_following", "breakout", "mean_reversion"],
+        "indicator_guidance": (
+            "Use EMA(12/26/50/200), MACD(12,26,9), RSI(14), ADX(14). "
+            "Bollinger Bands(20,2) and Keltner Channels complement well. "
+            "ATR(14) for stops. Stops at 2-2.5x ATR. Targets at 2-3x ATR. "
+            "Higher timeframe trend filter (use daily EMA for trend confirmation). "
+            "Supertrend indicator works excellently on hourly."
+        ),
+        "risk_guidance": (
+            "2% risk per trade. Medium-term holding (hours to a day). "
+            "Wider stops allow for noise absorption."
+        ),
+        "entry_count_guidance": "Expect 0-2 trades per day. Minimum 30 trades for valid backtest.",
+    },
+    "1D": {
+        "recommended_styles": ["swing", "trend_following"],
+        "indicator_guidance": (
+            "Use EMA(20/50/200), MACD(12,26,9), RSI(14), ADX(14). "
+            "Weekly pivots and support/resistance levels. "
+            "ATR(14) for stops. Stops at 2.5-3.5x ATR. Use trailing stops. "
+            "Ichimoku cloud is powerful on daily. Donchian Channel breakouts (20-day). "
+            "Weekly trend filter essential. Volume should confirm breakouts."
+        ),
+        "risk_guidance": (
+            "2-3% risk per trade. Can pyramid up to 2 positions in strong trends. "
+            "Trailing stops are essential for letting winners run. "
+            "Hold positions for days to weeks."
+        ),
+        "entry_count_guidance": "Expect 1-3 trades per week. Minimum 20 trades for valid backtest.",
+    },
+}
+
+# Default recommended style per timeframe
+TIMEFRAME_DEFAULT_STYLE = {
+    "1m": "scalping",
+    "5m": "scalping",
+    "15m": "breakout",
+    "1h": "trend_following",
+    "4h": "trend_following",
+    "1D": "swing",
+    "1W": "swing",
+}
+
 
 def get_template(style: str) -> str:
     return TEMPLATES.get(style, TREND_FOLLOWING_TEMPLATE)
+
+
+def get_timeframe_profile(timeframe: str) -> dict:
+    """Get the timeframe-specific profile with indicator/risk guidance."""
+    return TIMEFRAME_PROFILES.get(timeframe, TIMEFRAME_PROFILES["1h"])
+
+
+def get_best_style_for_timeframe(timeframe: str) -> str:
+    """Get the recommended strategy style for a given timeframe."""
+    return TIMEFRAME_DEFAULT_STYLE.get(timeframe, "trend_following")
 
 
 def format_template(style: str, **kwargs) -> str:
